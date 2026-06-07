@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Architecture review — ml_trading_pipeline</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script type="module">
+    import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+    mermaid.initialize({ startOnLoad: true, theme: "neutral", securityLevel: "loose" });
+  </script>
+  <style>
+    .seam { stroke-dasharray: 4 4; }
+    .leak { stroke: #dc2626; }
+    .deep { background: linear-gradient(135deg, #0f172a, #1e293b); }
+    code { background:#f1f5f9; padding:0.12rem 0.28rem; border-radius:0.25rem; }
+  </style>
+</head>
+<body class="bg-stone-50 text-slate-900 font-sans">
+  <main class="max-w-6xl mx-auto px-6 py-10 space-y-10">
+    <header class="space-y-5">
+      <div class="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p class="text-sm text-slate-500">20260607T194958Z UTC · /home/jengo/github/ml_trading_pipeline</p>
+          <h1 class="text-4xl font-semibold tracking-tight mt-2">Architecture review — ml_trading_pipeline</h1>
+        </div>
+        <div class="rounded-xl border border-slate-200 bg-white p-4 text-xs grid grid-cols-2 gap-x-4 gap-y-2">
+          <div><span class="inline-block w-4 h-3 border border-slate-400 bg-white mr-2"></span>module</div>
+          <div><span class="inline-block w-4 h-3 bg-slate-900 mr-2"></span>deep module</div>
+          <div><span class="inline-block w-5 border-t border-dashed border-slate-500 mr-2 align-middle"></span>seam</div>
+          <div><span class="inline-block w-5 border-t-2 border-red-600 mr-2 align-middle"></span>leakage</div>
+        </div>
+      </div>
+      <div class="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm leading-6">
+        <strong>Blunt read:</strong> the highest-value improvement is not another model tweak. The repo needs a deeper feature contract. Right now the same ML feature truth is repeated across Go, Python, SQL, Prefect, and live inference. That is exactly where leakage, stale columns, and train/live parity bugs appear.
+      </div>
+    </header>
+    <section id="candidates" class="space-y-10">
+      
+    <article id="feature-contract" class="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+      <div class="p-6 border-b border-slate-100 flex items-start justify-between gap-4">
+        <div><h2 class="text-2xl font-semibold tracking-tight">Deepen the ML feature contract</h2><div class="mt-3 flex gap-2 flex-wrap"><span class="inline-flex rounded-full border px-3 py-1 text-xs font-semibold bg-emerald-100 text-emerald-800 border-emerald-200">Strong</span><span class="inline-flex rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-700">in-process / local-substitutable</span></div></div>
+        <a href="#feature-contract" class="text-sm text-slate-400">#feature-contract</a>
+      </div>
+      <div class="p-6 grid lg:grid-cols-2 gap-6">
+        <div><div class="text-xs uppercase tracking-wider text-slate-500 mb-2">Before</div><div class="rounded-xl border border-slate-200 bg-stone-50 p-3 min-h-80"><pre class="mermaid">flowchart LR
+  SQL[(migrations)] -.schema.-> W[Go writer columns]
+  SQL -.schema.-> H[Go handler allowlist]
+  SQL -.schema.-> P[Python MLFeatureClient]
+  FS[feature_schema.py] -.profile.-> FB[offline feature_builder]
+  FS -.profile.-> PR[live predictor]
+  W -.leak.-> H
+  H -.stale.-> P
+  classDef leak stroke:#dc2626,stroke-width:2px,color:#dc2626;
+  class W,H,P,FB,PR leak
+</pre></div></div>
+        <div><div class="text-xs uppercase tracking-wider text-slate-500 mb-2">After</div><div class="rounded-xl border border-slate-200 bg-stone-50 p-3 min-h-80"><div class="rounded-xl border-2 border-slate-900 bg-slate-900 text-white p-5 h-80 flex flex-col justify-center"><div class="text-xs uppercase tracking-wider text-emerald-300">deep module</div><div class="text-2xl font-semibold mb-4">FeatureContract</div><div class="grid grid-cols-2 gap-3 text-sm"><div class="rounded bg-white/10 p-3">columns + types</div><div class="rounded bg-white/10 p-3">causality + null policy</div><div class="rounded bg-white/10 p-3">profiles</div><div class="rounded bg-white/10 p-3">project offline/live</div></div><div class="mt-5 grid grid-cols-5 gap-2 text-xs text-center text-slate-200"><span>SQL</span><span>Go writer</span><span>Go HTTP</span><span>Python</span><span>Predictor</span></div></div></div></div>
+      </div>
+      <div class="px-6 pb-6 grid lg:grid-cols-3 gap-6">
+        <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Files</h3><ul class="font-mono text-xs space-y-1 text-slate-700"><li><code>go-indicators/mlfeatures/config.go</code></li><li><code>go-indicators/mlfeatures/writer.go</code></li><li><code>go-indicators/handlers/ml_features.go</code></li><li><code>src/clients/ml_feature_client.py</code></li><li><code>src/ml/supertrend/feature_schema.py</code></li><li><code>src/ml/supertrend/feature_builder.py</code></li><li><code>src/ml/inference/predictor.py</code></li><li><code>timescale_db/migrations/013,029,031,039</code></li></ul></div>
+        <div class="lg:col-span-2 grid md:grid-cols-2 gap-5">
+          <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Problem</h3><p class="text-sm leading-6">The feature contract leaks across Go, Python, SQL, handlers, training, and inference; one feature change crosses too many seams.</p></div>
+          <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Solution</h3><p class="text-sm leading-6">Create one deep FeatureContract module/manifest and make Go writer, Go HTTP adapter, Python client, offline builder, and live projector validate against it.</p></div>
+          <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Wins</h3><ul class="list-disc pl-5 text-sm space-y-1"><li>locality: schema changes concentrate</li><li>leverage: one contract, six callers</li><li>interface shrinks; parity improves</li><li>tests cross one seam</li><li>reduces leakage risk</li></ul></div>
+          <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Evidence</h3><ul class="list-disc pl-5 text-sm space-y-1"><li>Handler claims complete allMLColumns at go-indicators/handlers/ml_features.go:65 but omits trend-quality fields present in writer.go:233-250.</li><li>Python ML_FEATURE_COLUMNS includes 61 columns; handler exposes 53.</li><li>predictor.extract_signal_features() manually reconstructs live vectors while feature_builder._join_features() separately assembles offline vectors.</li></ul></div>
+        </div>
+      </div>
+    </article>
+    <article id="daily-feature-policy" class="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+      <div class="p-6 border-b border-slate-100 flex items-start justify-between gap-4">
+        <div><h2 class="text-2xl font-semibold tracking-tight">Make bar-size feature policy explicit</h2><div class="mt-3 flex gap-2 flex-wrap"><span class="inline-flex rounded-full border px-3 py-1 text-xs font-semibold bg-emerald-100 text-emerald-800 border-emerald-200">Strong</span><span class="inline-flex rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-700">in-process</span></div></div>
+        <a href="#daily-feature-policy" class="text-sm text-slate-400">#daily-feature-policy</a>
+      </div>
+      <div class="p-6 grid lg:grid-cols-2 gap-6">
+        <div><div class="text-xs uppercase tracking-wider text-slate-500 mb-2">Before</div><div class="rounded-xl border border-slate-200 bg-stone-50 p-3 min-h-80"><pre class="mermaid">sequenceDiagram
+  participant CLI as ml_feature_builder
+  participant Calc as CalculateMLFeatures
+  participant Align as alignDaily
+  CLI->>CLI: accepts bar_size=daily
+  CLI->>Calc: dailyContext = nil
+  Calc->>Align: require prior daily
+  Align-->>Calc: false
+  Calc-->>CLI: empty rows
+</pre></div></div>
+        <div><div class="text-xs uppercase tracking-wider text-slate-500 mb-2">After</div><div class="rounded-xl border border-slate-200 bg-stone-50 p-3 min-h-80"><div class="h-80 rounded-xl bg-white border border-slate-200 p-5"><div class="text-xs uppercase tracking-wider text-slate-500 mb-3">policy seam</div><div class="grid grid-cols-2 gap-4"><div class="rounded-lg border-l-4 border-emerald-500 bg-emerald-50 p-4"><div class="font-semibold">IntradayPolicy</div><p class="text-sm mt-2">requires prior completed daily adapter</p></div><div class="rounded-lg border-l-4 border-indigo-500 bg-indigo-50 p-4"><div class="font-semibold">DailyPolicy</div><p class="text-sm mt-2">own columns or explicit unsupported error</p></div></div><div class="mt-6 rounded-lg bg-slate-900 text-white p-4 text-sm">Calculator receives a policy result, not a guess.</div></div></div></div>
+      </div>
+      <div class="px-6 pb-6 grid lg:grid-cols-3 gap-6">
+        <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Files</h3><ul class="font-mono text-xs space-y-1 text-slate-700"><li><code>go-indicators/mlfeatures/config.go</code></li><li><code>go-indicators/cmd/ml_feature_builder/main.go</code></li><li><code>go-indicators/mlfeatures/calculator.go</code></li><li><code>go-indicators/mlfeatures/calculator_test.go</code></li></ul></div>
+        <div class="lg:col-span-2 grid md:grid-cols-2 gap-5">
+          <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Problem</h3><p class="text-sm leading-6">The daily bar-size path is a shallow implicit policy: daily is accepted, daily context is skipped, then calculation skips every row with no prior daily context.</p></div>
+          <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Solution</h3><p class="text-sm leading-6">Add a deep BarSizeFeaturePolicy module: intraday requires prior daily context; daily either has its own implementation or is explicitly unsupported.</p></div>
+          <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Wins</h3><ul class="list-disc pl-5 text-sm space-y-1"><li>locality: bar policy visible</li><li>leverage: tests cover all bar sizes</li><li>interface names warmup rules</li><li>silent empty output removed</li><li>implementation stops guessing</li></ul></div>
+          <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Evidence</h3><ul class="list-disc pl-5 text-sm space-y-1"><li>ValidBarSizes includes daily at config.go:140-146.</li><li>main.go:291-302 skips daily context for daily jobs but still calls CalculateMLFeatures.</li><li>calculator.go:125-144 skips bars without completed prior daily context.</li></ul></div>
+        </div>
+      </div>
+    </article>
+    <article id="stage-runner" class="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+      <div class="p-6 border-b border-slate-100 flex items-start justify-between gap-4">
+        <div><h2 class="text-2xl font-semibold tracking-tight">Deepen the Prefect stage runner</h2><div class="mt-3 flex gap-2 flex-wrap"><span class="inline-flex rounded-full border px-3 py-1 text-xs font-semibold bg-emerald-100 text-emerald-800 border-emerald-200">Strong</span><span class="inline-flex rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-700">local-substitutable / shell adapter</span></div></div>
+        <a href="#stage-runner" class="text-sm text-slate-400">#stage-runner</a>
+      </div>
+      <div class="p-6 grid lg:grid-cols-2 gap-6">
+        <div><div class="text-xs uppercase tracking-wider text-slate-500 mb-2">Before</div><div class="rounded-xl border border-slate-200 bg-stone-50 p-3 min-h-80"><pre class="mermaid">flowchart TB
+  A[ml_pipeline_flows.py] --> A1[PROJECT_ROOT]
+  A --> A2[_build_env]
+  A --> A3[run_stage_command]
+  B[timescale_backfill_flows.py] --> B1[PROJECT_ROOT]
+  B --> B2[_build_env]
+  B --> B3[run_stage_command]
+  C[deploy scripts] --> C1[names/schedules/params]
+  classDef leak stroke:#dc2626,stroke-width:2px;
+  class A1,A2,A3,B1,B2,B3,C1 leak
+</pre></div></div>
+        <div><div class="text-xs uppercase tracking-wider text-slate-500 mb-2">After</div><div class="rounded-xl border border-slate-200 bg-stone-50 p-3 min-h-80"><div class="rounded-xl border-2 border-slate-900 p-5 h-80"><div class="rounded-lg bg-slate-900 text-white p-4 mb-4"><div class="text-xs uppercase tracking-wider text-emerald-300">deep module</div><div class="text-xl font-semibold">StageRunner + RuntimeConfig + DeploymentSpec</div></div><div class="grid grid-cols-3 gap-3 text-sm"><div class="rounded border p-3">ML flow adapter</div><div class="rounded border p-3">Timescale flow adapter</div><div class="rounded border p-3">Deploy adapter</div></div><div class="mt-5 text-sm text-slate-600">One interface owns cwd, env, timeout, artifact, result, retry, and schedule semantics.</div></div></div></div>
+      </div>
+      <div class="px-6 pb-6 grid lg:grid-cols-3 gap-6">
+        <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Files</h3><ul class="font-mono text-xs space-y-1 text-slate-700"><li><code>prefect/ml_pipeline_flows.py</code></li><li><code>prefect/timescale_backfill_flows.py</code></li><li><code>prefect/deploy_ml_flows.py</code></li><li><code>prefect/deploy_timescale_flows.py</code></li><li><code>scripts/prefect_bootstrap_timescale.sh</code></li></ul></div>
+        <div class="lg:col-span-2 grid md:grid-cols-2 gap-5">
+          <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Problem</h3><p class="text-sm leading-6">Prefect flows duplicate shallow subprocess wrappers, env loading, DSN rewrite, artifact tails, hardcoded paths, stage names, and deployment definitions.</p></div>
+          <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Solution</h3><p class="text-sm leading-6">Introduce StageSpec, StageRunner, RuntimeConfig, ArtifactPolicy, and DeploymentSpec modules; Prefect tasks become adapters over those interfaces.</p></div>
+          <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Wins</h3><ul class="list-disc pl-5 text-sm space-y-1"><li>locality: runtime config concentrates</li><li>leverage: one runner, all flows</li><li>tests hit stage interface</li><li>deployments share definitions</li><li>hardcoded paths disappear</li></ul></div>
+          <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Evidence</h3><ul class="list-disc pl-5 text-sm space-y-1"><li>ml_pipeline_flows.py:75 hardcodes PROJECT_ROOT=/home/dev/tradingview_charts.</li><li>ml_pipeline_flows.py:135-138 says utilities are mirrored to avoid imports.</li><li>run_stage_command at ml_pipeline_flows.py:708-773 duplicates shell execution semantics also present in timescale_backfill_flows.py.</li></ul></div>
+        </div>
+      </div>
+    </article>
+    <article id="feature-builder" class="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+      <div class="p-6 border-b border-slate-100 flex items-start justify-between gap-4">
+        <div><h2 class="text-2xl font-semibold tracking-tight">Split Supertrend dataset assembly behind one interface</h2><div class="mt-3 flex gap-2 flex-wrap"><span class="inline-flex rounded-full border px-3 py-1 text-xs font-semibold bg-amber-100 text-amber-800 border-amber-200">Worth exploring</span><span class="inline-flex rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-700">ports &amp; adapters</span></div></div>
+        <a href="#feature-builder" class="text-sm text-slate-400">#feature-builder</a>
+      </div>
+      <div class="p-6 grid lg:grid-cols-2 gap-6">
+        <div><div class="text-xs uppercase tracking-wider text-slate-500 mb-2">Before</div><div class="rounded-xl border border-slate-200 bg-stone-50 p-3 min-h-80"><div class="h-80 rounded-xl bg-white border p-4"><div class="text-xs uppercase tracking-wider text-slate-500 mb-2">mass diagram</div><div class="flex gap-4 h-56 items-end"><div class="flex-1"><div class="bg-red-100 border border-red-300 h-40 flex items-center justify-center text-sm">wide interface knowledge<br/>DataFrame shape + SQL + gates + joins</div><div class="bg-slate-200 h-16 flex items-center justify-center text-sm">implementation</div></div><div class="text-red-600 text-sm">shallow</div></div></div></div></div>
+        <div><div class="text-xs uppercase tracking-wider text-slate-500 mb-2">After</div><div class="rounded-xl border border-slate-200 bg-stone-50 p-3 min-h-80"><div class="h-80 rounded-xl bg-white border p-4"><div class="text-xs uppercase tracking-wider text-slate-500 mb-2">deep module</div><div class="rounded-xl bg-slate-900 text-white p-4 h-56"><div class="bg-emerald-400 text-slate-900 rounded px-3 py-2 text-sm inline-block">build_dataset(profile, dates, regime)</div><div class="mt-5 grid grid-cols-2 gap-2 text-xs opacity-80"><span>SignalRepository</span><span>UniverseRepository</span><span>AsOfFeatureJoiner</span><span>TradabilityGate</span><span>QualityReport</span><span>DatasetAssembler</span></div></div></div></div></div>
+      </div>
+      <div class="px-6 pb-6 grid lg:grid-cols-3 gap-6">
+        <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Files</h3><ul class="font-mono text-xs space-y-1 text-slate-700"><li><code>src/ml/supertrend/feature_builder.py</code></li><li><code>src/ml/supertrend/dataset_validation.py</code></li><li><code>src/ml/training/trainer.py</code></li><li><code>src/ml/training/training_task.py</code></li></ul></div>
+        <div class="lg:col-span-2 grid md:grid-cols-2 gap-5">
+          <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Problem</h3><p class="text-sm leading-6">SupertrendFeatureBuilder is a large shallow module: DB reads, schema inspection, as-of joins, tradability gates, quality reports, and output shaping live in one implementation.</p></div>
+          <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Solution</h3><p class="text-sm leading-6">Keep a small SupertrendDatasetAssembler interface and move DB reads, as-of joins, tradability policy, and dataset quality into internal modules/adapters.</p></div>
+          <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Wins</h3><ul class="list-disc pl-5 text-sm space-y-1"><li>locality: join rules concentrate</li><li>leverage: one dataset interface</li><li>tests stop crossing internals</li><li>gate policy is named</li><li>DB reads become adapters</li></ul></div>
+          <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Evidence</h3><ul class="list-disc pl-5 text-sm space-y-1"><li>build_training_dataset starts the public path; private methods inspect schema, load signals, load universe, fetch nearest bars, join features, and apply tradability mask.</li><li>Training imports Supertrend schema directly, so generic training still knows a model-specific module.</li></ul></div>
+        </div>
+      </div>
+    </article>
+    <article id="live-feature-buffer" class="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+      <div class="p-6 border-b border-slate-100 flex items-start justify-between gap-4">
+        <div><h2 class="text-2xl font-semibold tracking-tight">Make live feature buffering testable</h2><div class="mt-3 flex gap-2 flex-wrap"><span class="inline-flex rounded-full border px-3 py-1 text-xs font-semibold bg-amber-100 text-amber-800 border-amber-200">Worth exploring</span><span class="inline-flex rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-700">local-substitutable / mock</span></div></div>
+        <a href="#live-feature-buffer" class="text-sm text-slate-400">#live-feature-buffer</a>
+      </div>
+      <div class="p-6 grid lg:grid-cols-2 gap-6">
+        <div><div class="text-xs uppercase tracking-wider text-slate-500 mb-2">Before</div><div class="rounded-xl border border-slate-200 bg-stone-50 p-3 min-h-80"><div class="h-80 rounded-xl bg-white border p-5"><div class="text-xs uppercase tracking-wider text-slate-500 mb-4">shallow live adapter</div><div class="grid grid-cols-4 gap-3 text-xs text-center"><div class="rounded border p-2">Bars</div><div class="rounded border p-2">Strategy</div><div class="rounded border p-2">Go client</div><div class="rounded border p-2">Daily context</div></div><div class="my-5 mx-auto w-64 rounded-lg bg-red-50 border-2 border-red-300 p-4 text-center font-semibold">MLFeatureBuffer<br/><span class="font-normal text-sm">state + async calls + math + warmup</span></div><div class="mx-auto w-40 rounded bg-slate-900 text-white p-3 text-center text-sm">get_features()</div><div class="mt-4 text-center text-red-600 text-sm">hidden ordering seam</div></div></div></div>
+        <div><div class="text-xs uppercase tracking-wider text-slate-500 mb-2">After</div><div class="rounded-xl border border-slate-200 bg-stone-50 p-3 min-h-80"><div class="h-80 rounded-xl border bg-white p-5"><div class="grid grid-cols-2 gap-3 text-sm"><div class="rounded bg-slate-900 text-white p-3">MLFeatureBuffer adapter</div><div class="rounded border p-3">IndicatorCalculator port</div><div class="rounded border p-3">IntradayWindowStore</div><div class="rounded border p-3">DailyContextCalculator</div><div class="rounded border p-3 col-span-2 bg-emerald-50 border-emerald-300">LiveFeatureCalculator: pure feature implementation</div></div></div></div></div>
+      </div>
+      <div class="px-6 pb-6 grid lg:grid-cols-3 gap-6">
+        <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Files</h3><ul class="font-mono text-xs space-y-1 text-slate-700"><li><code>src/ml/inference/feature_buffer.py</code></li><li><code>src/ml/inference/predictor.py</code></li><li><code>src/clients/go_indicators_client.py</code></li><li><code>tests/test_ml_feature_buffer.py</code></li></ul></div>
+        <div class="lg:col-span-2 grid md:grid-cols-2 gap-5">
+          <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Problem</h3><p class="text-sm leading-6">MLFeatureBuffer hides state, async indicator calls, warmup rules, 1m/5m aggregation, daily context, and feature math behind a get_features interface with many implicit ordering constraints.</p></div>
+          <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Solution</h3><p class="text-sm leading-6">Extract IndicatorCalculator, IntradayWindowStore, DailyContextCalculator, and LiveFeatureCalculator; keep MLFeatureBuffer as the stateful adapter.</p></div>
+          <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Wins</h3><ul class="list-disc pl-5 text-sm space-y-1"><li>locality: live math concentrates</li><li>leverage: pure calculator tests</li><li>interface states ordering rules</li><li>adapter seam is real</li><li>parity failures isolate faster</li></ul></div>
+          <div><h3 class="text-xs uppercase tracking-wider text-slate-500 mb-2">Evidence</h3><ul class="list-disc pl-5 text-sm space-y-1"><li>feature_buffer.py defines MLFeatureBuffer and methods bind_contract, validate_features_or_raise, add_bar, update_rsi_and_st_dir, get_features, and _last_completed_five_minute_context.</li><li>predictor.extract_signal_features calls feature_buffer.get_features but also recomputes derived values itself.</li></ul></div>
+        </div>
+      </div>
+    </article>
+    </section>
+    <section id="top-recommendation" class="rounded-2xl border-2 border-slate-900 bg-slate-900 text-white p-8">
+      <p class="text-xs uppercase tracking-wider text-emerald-300 mb-2">Top recommendation</p>
+      <h2 class="text-3xl font-semibold mb-3"><a class="underline decoration-emerald-400" href="#feature-contract">Deepen the ML feature contract first</a></h2>
+      <p class="text-slate-200 leading-7 max-w-3xl">It has the most leverage: one deep interface can protect schema drift, train/live parity, Go/Python adapters, handler allowlists, and future feature additions. It also exposes a concrete bug surface today: the Go handler allowlist is stale relative to writer/Python/schema.</p>
+    </section>
+  </main>
+</body>
+</html>
